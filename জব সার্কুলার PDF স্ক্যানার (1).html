@@ -1,0 +1,1185 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>জব সার্কুলার PDF স্ক্যানার</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Hind Siliguri for clean Bengali typography -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Lucide Icons for crisp UI icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- PDF.js for client-side text extraction (works with DeepSeek, Groq, OpenRouter) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <style>
+        body {
+            font-family: 'Hind Siliguri', sans-serif;
+            background-color: #f3f4f6;
+        }
+        /* Scanning laser animation */
+        @keyframes scanLine {
+            0% { top: 0%; opacity: 0; }
+            15% { opacity: 1; }
+            85% { opacity: 1; }
+            100% { top: 100%; opacity: 0; }
+        }
+        .scan-animation {
+            position: relative;
+            overflow: hidden;
+        }
+        .scan-animation::after {
+            content: '';
+            position: absolute;
+            left: 0;
+            width: 100%;
+            height: 4px;
+            background: linear-gradient(90deg, transparent, #4f46e5, #06b6d4, transparent);
+            box-shadow: 0 0 12px rgba(79, 70, 229, 0.8);
+            animation: scanLine 2s ease-in-out infinite;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col text-slate-800 antialiased">
+
+    <!-- Header -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-10 shadow-sm">
+        <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <div class="bg-indigo-600 text-white p-2 rounded-xl shadow-md shadow-indigo-200">
+                    <i data-lucide="scan-text" class="w-6 h-6"></i>
+                </div>
+                <div>
+                    <h1 class="text-xl font-bold text-slate-900 leading-tight">জব সার্কুলার PDF স্ক্যানার</h1>
+                    <p class="text-xs text-slate-500 hidden sm:block">চাকরির বিজ্ঞপ্তি থেকে এক কথায় মূল তথ্য জানুন</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-2 sm:gap-3">
+                <button type="button" id="active-model-badge" class="hidden sm:inline-flex items-center px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-colors">
+                    <span id="status-dot" class="w-2 h-2 rounded-full bg-emerald-500 mr-1.5"></span>
+                    <span id="active-model-text">লোকাল স্ক্যানার (API ছাড়া)</span>
+                </button>
+                <button type="button" id="open-settings-btn" class="inline-flex items-center px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition-colors shadow-sm">
+                    <i data-lucide="settings-2" class="w-4 h-4 mr-1.5"></i>
+                    মডেল / API সেটিংস
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Model & API Settings Modal -->
+    <div id="settings-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+        <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg max-h-[90vh] overflow-y-auto">
+            <div class="sticky top-0 bg-white border-b border-slate-100 px-6 py-4 flex items-center justify-between rounded-t-2xl">
+                <div class="flex items-center gap-2.5">
+                    <div class="bg-indigo-600 text-white p-1.5 rounded-lg">
+                        <i data-lucide="cpu" class="w-4 h-4"></i>
+                    </div>
+                    <h2 class="text-lg font-bold text-slate-900">AI মডেল ও API সেটিংস</h2>
+                </div>
+                <button type="button" id="close-settings-btn" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <div class="p-6 space-y-5">
+                <!-- Provider Selector -->
+                <div>
+                    <label for="provider-select" class="block text-sm font-bold text-slate-700 mb-1.5">AI প্রোভাইডার নির্বাচন করুন</label>
+                    <select id="provider-select" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all">
+                        <option value="local">লোকাল স্ক্যানার (API ছাড়া - অফলাইন)</option>
+                        <option value="gemini">Google Gemini (সরাসরি PDF ও টেক্সট)</option>
+                        <option value="openrouter">OpenRouter (ফ্রি মডেলসমূহ)</option>
+                        <option value="deepseek">DeepSeek (V3 / Chat)</option>
+                        <option value="groq">Groq (ফ্রি ও সুপার ফাস্ট)</option>
+                        <option value="custom">Custom (OpenAI-Compatible API)</option>
+                    </select>
+                </div>
+
+                <!-- Local Mode Notice -->
+                <div id="local-mode-notice" class="hidden bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 text-xs text-emerald-800 flex items-start gap-2">
+                    <i data-lucide="zap" class="w-4 h-4 shrink-0 mt-0.5 text-emerald-600"></i>
+                    <span>এই মোডে কোনো API Key বা ইন্টারনেট AI মডেলের প্রয়োজন নেই। সরাসরি আপনার ব্রাউজারেই PDF-এর লেখা পড়ে ৭টি তথ্য বের করা হবে।</span>
+                </div>
+
+                <!-- Preset Model Selector -->
+                <div id="preset-model-wrapper">
+                    <label for="preset-model-select" class="block text-sm font-bold text-slate-700 mb-1.5">জনপ্রিয় মডেল তালিকা</label>
+                    <select id="preset-model-select" class="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-sm text-slate-700 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all">
+                        <!-- Dynamically populated -->
+                    </select>
+                </div>
+
+                <!-- Custom Model Name Input -->
+                <div id="model-name-wrapper">
+                    <label for="model-name-input" class="block text-sm font-bold text-slate-700 mb-1.5">মডেল আইডি (ইচ্ছেমতো পরিবর্তনযোগ্য)</label>
+                    <input type="text" id="model-name-input" placeholder="যেমন: gemini-flash-latest" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all font-mono">
+                    <p id="model-hint" class="text-xs text-slate-500 mt-1"></p>
+                </div>
+
+                <!-- Custom Base URL (Only for Custom Provider) -->
+                <div id="custom-url-wrapper" class="hidden">
+                    <label for="custom-base-url" class="block text-sm font-bold text-slate-700 mb-1.5">Custom API Endpoint (Base URL)</label>
+                    <input type="url" id="custom-base-url" placeholder="https://api.example.com/v1/chat/completions" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all font-mono">
+                </div>
+
+                <!-- API Key Input -->
+                <div id="api-key-wrapper">
+                    <label for="api-key-input" class="block text-sm font-bold text-slate-700 mb-1.5">API Key</label>
+                    <div class="relative">
+                        <input type="password" id="api-key-input" placeholder="আপনার API Key এখানে পেস্ট করুন..." class="w-full rounded-xl border border-slate-300 pl-3.5 pr-11 py-2.5 text-sm text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all font-mono">
+                        <button type="button" id="toggle-key-visibility" class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-600 rounded-lg">
+                            <i data-lucide="eye" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                    <p class="text-xs text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-lg px-3 py-2 mt-2 flex items-start gap-1.5">
+                        <i data-lucide="shield-check" class="w-4 h-4 shrink-0 mt-0.5 text-emerald-600"></i>
+                        <span>নিরাপত্তা নোট: আপনার API Key শুধুমাত্র আপনার নিজের ব্রাউজারে (localStorage) সংরক্ষিত থাকবে, অন্য কোথাও পাঠানো হবে না।</span>
+                    </p>
+                </div>
+
+                <!-- Action Buttons -->
+                <div class="flex items-center justify-between pt-2 border-t border-slate-100 gap-3">
+                    <button type="button" id="reset-settings-btn" class="inline-flex items-center px-4 py-2.5 rounded-xl text-sm font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 transition-colors">
+                        <i data-lucide="trash-2" class="w-4 h-4 mr-1.5"></i> রিসেট
+                    </button>
+                    <button type="button" id="save-settings-btn" class="inline-flex items-center px-6 py-2.5 rounded-xl text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-md shadow-indigo-200 transition-all">
+                        <i data-lucide="save" class="w-4 h-4 mr-1.5"></i> সেভ করুন
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Content -->
+    <main class="flex-grow max-w-4xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+
+        <!-- Alert / Notification Box -->
+        <div id="toast" class="hidden fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-3 rounded-xl shadow-lg text-white text-sm font-medium transition-all duration-300 transform translate-y-2 opacity-0">
+            <i id="toast-icon" data-lucide="info" class="w-4 h-4"></i>
+            <span id="toast-message"></span>
+        </div>
+
+        <!-- Upload Card -->
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sm:p-8">
+            <div class="mb-5">
+                <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                    <i data-lucide="file-up" class="w-5 h-5 text-indigo-600"></i>
+                    চাকরির সার্কুলার PDF আপলোড করুন
+                </h2>
+                <p class="text-sm text-slate-500 mt-1">টেক্সট বা স্ক্যান করা যেকোনো বাংলা/ইংরেজি চাকরির PDF ফাইল আপলোড করুন।</p>
+            </div>
+
+            <!-- Drag & Drop Zone -->
+            <div id="drop-zone" class="relative border-2 border-dashed border-slate-300 hover:border-indigo-500 bg-slate-50 hover:bg-indigo-50/40 rounded-2xl p-8 sm:p-10 text-center transition-all cursor-pointer group">
+                <input type="file" id="pdf-input" accept=".pdf,application/pdf" class="hidden">
+                
+                <div id="upload-prompt" class="flex flex-col items-center justify-center space-y-3">
+                    <div class="w-16 h-16 bg-white rounded-2xl shadow-sm border border-slate-200 flex items-center justify-center text-indigo-600 group-hover:scale-105 transition-transform">
+                        <i data-lucide="upload-cloud" class="w-8 h-8"></i>
+                    </div>
+                    <div>
+                        <p class="text-base font-semibold text-slate-700">
+                            এখানে ক্লিক করুন অথবা PDF ফাইলটি ড্র্যাগ করে ছাড়ুন
+                        </p>
+                        <p class="text-xs text-slate-500 mt-1">শুধুমাত্র .PDF ফরম্যাট সমর্থিত (সর্বোচ্চ ১৫ এমবি)</p>
+                    </div>
+                </div>
+
+                <!-- Selected File Preview -->
+                <div id="file-info" class="hidden flex-col sm:flex-row items-center justify-between bg-white border border-indigo-200 rounded-xl p-4 shadow-sm gap-4 text-left">
+                    <div class="flex items-center space-x-3.5 overflow-hidden w-full">
+                        <div class="bg-rose-50 text-rose-600 p-3 rounded-xl shrink-0">
+                            <i data-lucide="file-text" class="w-6 h-6"></i>
+                        </div>
+                        <div class="overflow-hidden">
+                            <p id="file-name" class="text-sm font-bold text-slate-800 truncate"></p>
+                            <p id="file-size" class="text-xs text-slate-500 mt-0.5"></p>
+                        </div>
+                    </div>
+                    <button type="button" id="remove-file-btn" class="shrink-0 inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-medium text-rose-600 bg-rose-50 hover:bg-rose-100 transition-colors">
+                        <i data-lucide="trash-2" class="w-3.5 h-3.5 mr-1"></i> পরিবর্তন/মুছুন
+                    </button>
+                </div>
+            </div>
+
+            <!-- Action Button -->
+            <div class="mt-6 flex flex-col sm:flex-row items-center justify-between gap-4">
+                <p class="text-xs text-slate-500 flex items-center gap-1.5">
+                    <i data-lucide="shield-check" class="w-4 h-4 text-emerald-500"></i>
+                    কোনো অতিরিক্ত কথা ছাড়াই শুধুমাত্র ৭টি মূল তথ্য প্রদর্শন করা হবে।
+                </p>
+                <button type="button" id="scan-btn" disabled class="w-full sm:w-auto inline-flex items-center justify-center px-8 py-3 rounded-xl text-base font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed shadow-md shadow-indigo-200 disabled:shadow-none transition-all transform active:scale-95">
+                    <i data-lucide="search" class="w-5 h-5 mr-2"></i>
+                    উত্তর
+                </button>
+            </div>
+        </section>
+
+        <!-- Error Banner -->
+        <div id="error-box" class="hidden bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-start gap-3">
+            <i data-lucide="alert-circle" class="w-5 h-5 text-rose-600 shrink-0 mt-0.5"></i>
+            <div>
+                <h3 class="text-sm font-bold text-rose-800">দুঃখিত, একটি সমস্যা হয়েছে</h3>
+                <p id="error-text" class="text-sm text-rose-700 mt-0.5"></p>
+            </div>
+        </div>
+
+        <!-- Loading / Scanning State -->
+        <section id="loading-card" class="hidden bg-white rounded-2xl shadow-sm border border-indigo-100 p-8 sm:p-10 text-center scan-animation">
+            <div class="w-16 h-16 mx-auto mb-4 bg-indigo-50 rounded-2xl flex items-center justify-center text-indigo-600 animate-pulse">
+                <i data-lucide="scan-line" class="w-8 h-8"></i>
+            </div>
+            <h3 id="loading-title" class="text-lg font-bold text-slate-800">PDF স্ক্যান করা হচ্ছে...</h3>
+            <p id="loading-subtitle" class="text-sm text-slate-500 mt-1">অনুগ্রহ করে কিছুক্ষণ অপেক্ষা করুন, তথ্যগুলো সংগ্রহ করা হচ্ছে।</p>
+        </section>
+
+        <!-- Results Card -->
+        <section id="result-card" class="hidden bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+            <div class="bg-gradient-to-r from-indigo-600 to-blue-600 px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center space-x-2 text-white">
+                    <i data-lucide="check-circle-2" class="w-5 h-5"></i>
+                    <h2 class="text-lg font-bold">স্ক্যানকৃত উত্তর</h2>
+                </div>
+                <div class="flex items-center space-x-2">
+                    <button type="button" id="copy-btn" class="inline-flex items-center px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white/15 hover:bg-white/25 text-white backdrop-blur-sm transition-colors">
+                        <i data-lucide="copy" class="w-3.5 h-3.5 mr-1.5"></i> কপি করুন
+                    </button>
+                    <button type="button" id="reset-btn" class="inline-flex items-center px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white text-indigo-700 hover:bg-indigo-50 transition-colors">
+                        <i data-lucide="rotate-ccw" class="w-3.5 h-3.5 mr-1.5"></i> রিসেট করুন
+                    </button>
+                </div>
+            </div>
+
+            <!-- 7 Extracted Points Container -->
+            <div id="results-container" class="divide-y divide-slate-100 p-2 sm:p-4">
+                <!-- Dynamically filled -->
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="py-6 text-center text-xs text-slate-400">
+        জব সার্কুলার PDF স্ক্যানার &copy; ২০২৬
+    </footer>
+
+    <script>
+        // Initialize Lucide icons
+        lucide.createIcons();
+
+        // Configure PDF.js worker
+        if (window.pdfjsLib) {
+            pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        }
+
+        // Provider & Model Configurations
+        const PROVIDERS = {
+            local: {
+                name: 'লোকাল স্ক্যানার (API ছাড়া)',
+                defaultModel: 'local-heuristic',
+                hint: 'কোনো API Key ছাড়াই সরাসরি ব্রাউজারে স্ক্যান করবে।',
+                models: []
+            },
+            gemini: {
+                name: 'Google Gemini',
+                defaultModel: 'gemini-flash-latest',
+                hint: 'স্ক্যান করা ছবির PDF ও টেক্সট উভয়ই সরাসরি পড়তে পারে। 404 হলে স্বয়ংক্রিয়ভাবে অন্য মডেল চেষ্টা করবে।',
+                models: [
+                    { id: 'gemini-flash-latest', label: 'Gemini Flash Latest (প্রস্তাবিত)' },
+                    { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash' },
+                    { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' }
+                ]
+            },
+            openrouter: {
+                name: 'OpenRouter',
+                defaultModel: 'deepseek/deepseek-chat:free',
+                endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+                hint: 'OpenRouter থেকে ফ্রি বা পেইড যেকোনো মডেল আইডি ব্যবহার করতে পারেন।',
+                models: [
+                    { id: 'deepseek/deepseek-chat:free', label: 'DeepSeek V3 (ফ্রি)' },
+                    { id: 'google/gemini-2.0-flash-exp:free', label: 'Gemini 2.0 Flash Exp (ফ্রি)' },
+                    { id: 'meta-llama/llama-3.3-70b-instruct:free', label: 'Llama 3.3 70B Instruct (ফ্রি)' },
+                    { id: 'qwen/qwen-2.5-72b-instruct:free', label: 'Qwen 2.5 72B Instruct (ফ্রি)' }
+                ]
+            },
+            deepseek: {
+                name: 'DeepSeek',
+                defaultModel: 'deepseek-chat',
+                endpoint: 'https://api.deepseek.com/chat/completions',
+                hint: 'সরাসরি DeepSeek অফিসিয়াল API।',
+                models: [
+                    { id: 'deepseek-chat', label: 'DeepSeek Chat (V3)' },
+                    { id: 'deepseek-reasoner', label: 'DeepSeek Reasoner (R1)' }
+                ]
+            },
+            groq: {
+                name: 'Groq',
+                defaultModel: 'llama-3.3-70b-versatile',
+                endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+                hint: 'অত্যন্ত দ্রুতগতির ও ফ্রি টিয়ার সমর্থিত API।',
+                models: [
+                    { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B Versatile' },
+                    { id: 'mixtral-8x7b-32768', label: 'Mixtral 8x7B 32k' },
+                    { id: 'gemma2-9b-it', label: 'Gemma 2 9B IT' }
+                ]
+            },
+            custom: {
+                name: 'Custom API',
+                defaultModel: '',
+                endpoint: '',
+                hint: 'যেকোনো OpenAI-compatible API endpoint ও মডেল আইডি দিন।',
+                models: []
+            }
+        };
+
+        const STORAGE_KEY = 'job_scanner_ai_config_v1';
+
+        // DOM Elements
+        const dropZone = document.getElementById('drop-zone');
+        const pdfInput = document.getElementById('pdf-input');
+        const uploadPrompt = document.getElementById('upload-prompt');
+        const fileInfo = document.getElementById('file-info');
+        const fileNameEl = document.getElementById('file-name');
+        const fileSizeEl = document.getElementById('file-size');
+        const removeFileBtn = document.getElementById('remove-file-btn');
+        const scanBtn = document.getElementById('scan-btn');
+        const errorBox = document.getElementById('error-box');
+        const errorText = document.getElementById('error-text');
+        const loadingCard = document.getElementById('loading-card');
+        const loadingTitle = document.getElementById('loading-title');
+        const loadingSubtitle = document.getElementById('loading-subtitle');
+        const resultCard = document.getElementById('result-card');
+        const resultsContainer = document.getElementById('results-container');
+        const copyBtn = document.getElementById('copy-btn');
+        const resetBtn = document.getElementById('reset-btn');
+        const toast = document.getElementById('toast');
+        const toastMessage = document.getElementById('toast-message');
+        const toastIcon = document.getElementById('toast-icon');
+
+        // Settings Modal Elements
+        const settingsModal = document.getElementById('settings-modal');
+        const openSettingsBtn = document.getElementById('open-settings-btn');
+        const activeModelBadge = document.getElementById('active-model-badge');
+        const statusDot = document.getElementById('status-dot');
+        const activeModelText = document.getElementById('active-model-text');
+        const closeSettingsBtn = document.getElementById('close-settings-btn');
+        const providerSelect = document.getElementById('provider-select');
+        const localModeNotice = document.getElementById('local-mode-notice');
+        const presetModelWrapper = document.getElementById('preset-model-wrapper');
+        const presetModelSelect = document.getElementById('preset-model-select');
+        const modelNameWrapper = document.getElementById('model-name-wrapper');
+        const modelNameInput = document.getElementById('model-name-input');
+        const modelHint = document.getElementById('model-hint');
+        const customUrlWrapper = document.getElementById('custom-url-wrapper');
+        const customBaseUrlInput = document.getElementById('custom-base-url');
+        const apiKeyWrapper = document.getElementById('api-key-wrapper');
+        const apiKeyInput = document.getElementById('api-key-input');
+        const toggleKeyVisibilityBtn = document.getElementById('toggle-key-visibility');
+        const saveSettingsBtn = document.getElementById('save-settings-btn');
+        const resetSettingsBtn = document.getElementById('reset-settings-btn');
+
+        let selectedFile = null;
+        let lastExtractedTextForCopy = '';
+        let aiConfig = loadConfig();
+
+        function loadConfig() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed.provider === 'gemini' && parsed.model === 'gemini-2.5-flash') {
+                        parsed.model = 'gemini-flash-latest';
+                    }
+                    return {
+                        provider: parsed.provider || (parsed.apiKey ? 'gemini' : 'local'),
+                        model: parsed.model || PROVIDERS[parsed.provider || 'local'].defaultModel,
+                        apiKey: parsed.apiKey || '',
+                        customBaseUrl: parsed.customBaseUrl || ''
+                    };
+                }
+            } catch (e) {
+                console.warn('localStorage পড়া যায়নি', e);
+            }
+            return {
+                provider: 'local',
+                model: 'local-heuristic',
+                apiKey: '',
+                customBaseUrl: ''
+            };
+        }
+
+        function saveConfigToStorage(cfg) {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+            } catch (e) {
+                console.warn('localStorage সেভ করা যায়নি', e);
+            }
+        }
+
+        function updateActiveBadge() {
+            const pInfo = PROVIDERS[aiConfig.provider] || PROVIDERS.local;
+            if (aiConfig.provider === 'local' || !aiConfig.apiKey || aiConfig.apiKey.trim() === '') {
+                statusDot.className = 'w-2 h-2 rounded-full bg-emerald-500 mr-1.5';
+                activeModelBadge.className = 'hidden sm:inline-flex items-center px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-colors';
+                activeModelText.textContent = 'লোকাল স্ক্যানার (API ছাড়া)';
+            } else {
+                statusDot.className = 'w-2 h-2 rounded-full bg-indigo-500 mr-1.5';
+                activeModelBadge.className = 'hidden sm:inline-flex items-center px-3 py-1.5 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition-colors';
+                const shortModel = (aiConfig.model || pInfo.defaultModel).split('/').pop();
+                activeModelText.textContent = `সক্রিয়: ${pInfo.name} (${shortModel})`;
+            }
+        }
+
+        function populateProviderUI(providerKey, keepCurrentModel = false) {
+            const p = PROVIDERS[providerKey] || PROVIDERS.local;
+            modelHint.textContent = p.hint || '';
+
+            if (providerKey === 'local') {
+                localModeNotice.classList.remove('hidden');
+                presetModelWrapper.classList.add('hidden');
+                modelNameWrapper.classList.add('hidden');
+                customUrlWrapper.classList.add('hidden');
+                apiKeyWrapper.classList.add('hidden');
+                return;
+            }
+
+            localModeNotice.classList.add('hidden');
+            modelNameWrapper.classList.remove('hidden');
+            apiKeyWrapper.classList.remove('hidden');
+
+            if (providerKey === 'custom') {
+                presetModelWrapper.classList.add('hidden');
+                customUrlWrapper.classList.remove('hidden');
+            } else {
+                presetModelWrapper.classList.remove('hidden');
+                customUrlWrapper.classList.add('hidden');
+                presetModelSelect.innerHTML = '';
+                p.models.forEach(m => {
+                    const opt = document.createElement('option');
+                    opt.value = m.id;
+                    opt.textContent = m.label;
+                    presetModelSelect.appendChild(opt);
+                });
+            }
+
+            if (!keepCurrentModel) {
+                modelNameInput.value = p.defaultModel || '';
+                if (presetModelSelect.options.length > 0) {
+                    presetModelSelect.value = p.defaultModel || presetModelSelect.options[0].value;
+                }
+            }
+        }
+
+        function openSettingsModal() {
+            providerSelect.value = aiConfig.provider || 'gemini';
+            populateProviderUI(providerSelect.value, true);
+            modelNameInput.value = aiConfig.model || PROVIDERS[providerSelect.value].defaultModel;
+            apiKeyInput.value = aiConfig.apiKey || '';
+            customBaseUrlInput.value = aiConfig.customBaseUrl || '';
+            settingsModal.classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function closeSettingsModal() {
+            settingsModal.classList.add('hidden');
+        }
+
+        openSettingsBtn.addEventListener('click', openSettingsModal);
+        activeModelBadge.addEventListener('click', openSettingsModal);
+        closeSettingsBtn.addEventListener('click', closeSettingsModal);
+        settingsModal.addEventListener('click', (e) => {
+            if (e.target === settingsModal) closeSettingsModal();
+        });
+
+        providerSelect.addEventListener('change', () => {
+            populateProviderUI(providerSelect.value, false);
+        });
+
+        presetModelSelect.addEventListener('change', () => {
+            modelNameInput.value = presetModelSelect.value;
+        });
+
+        toggleKeyVisibilityBtn.addEventListener('click', () => {
+            const isPass = apiKeyInput.type === 'password';
+            apiKeyInput.type = isPass ? 'text' : 'password';
+            toggleKeyVisibilityBtn.innerHTML = `<i data-lucide="${isPass ? 'eye-off' : 'eye'}" class="w-4 h-4"></i>`;
+            lucide.createIcons();
+        });
+
+        saveSettingsBtn.addEventListener('click', () => {
+            const provider = providerSelect.value;
+            const model = provider === 'local'
+                ? 'local-heuristic'
+                : (modelNameInput.value.trim() || PROVIDERS[provider].defaultModel);
+            const apiKey = apiKeyInput.value.trim();
+            const customBaseUrl = customBaseUrlInput.value.trim();
+
+            if (provider === 'custom' && !customBaseUrl) {
+                showToast('Custom API Endpoint দিন।', 'error');
+                return;
+            }
+            if (provider !== 'local' && !model) {
+                showToast('একটি মডেল আইডি দিন।', 'error');
+                return;
+            }
+
+            aiConfig = { provider, model, apiKey, customBaseUrl };
+            saveConfigToStorage(aiConfig);
+            updateActiveBadge();
+            closeSettingsModal();
+            showToast('মডেল ও API সেটিংস সেভ হয়েছে!', 'success');
+        });
+
+        resetSettingsBtn.addEventListener('click', () => {
+            localStorage.removeItem(STORAGE_KEY);
+            aiConfig = {
+                provider: 'local',
+                model: 'local-heuristic',
+                apiKey: '',
+                customBaseUrl: ''
+            };
+            updateActiveBadge();
+            openSettingsModal();
+            showToast('লোকাল স্ক্যানার মোডে রিসেট করা হয়েছে।', 'success');
+        });
+
+        // Initial badge update
+        updateActiveBadge();
+
+        // Format file size into KB / MB in Bengali numerals
+        function toBengaliNumber(numStr) {
+            const bn = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+            return String(numStr).replace(/\d/g, d => bn[d]);
+        }
+
+        function formatBytes(bytes) {
+            if (bytes === 0) return '০ বাইট';
+            const k = 1024;
+            const sizes = ['বাইট', 'কেবি', 'এমবি'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            const val = parseFloat((bytes / Math.pow(k, i)).toFixed(2));
+            return `${toBengaliNumber(val)} ${sizes[i]}`;
+        }
+
+        // Show Toast notification
+        function showToast(message, type = 'success') {
+            toastMessage.textContent = message;
+            toast.className = `fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-3 rounded-xl shadow-lg text-white text-sm font-medium transition-all duration-300 ${
+                type === 'error' ? 'bg-rose-600' : 'bg-emerald-600'
+            }`;
+            toastIcon.setAttribute('data-lucide', type === 'error' ? 'alert-circle' : 'check-circle');
+            lucide.createIcons();
+
+            toast.classList.remove('hidden', 'translate-y-2', 'opacity-0');
+            setTimeout(() => {
+                toast.classList.add('translate-y-2', 'opacity-0');
+                setTimeout(() => toast.classList.add('hidden'), 300);
+            }, 3000);
+        }
+
+        function showError(msg) {
+            errorText.textContent = msg;
+            errorBox.classList.remove('hidden');
+        }
+
+        function hideError() {
+            errorBox.classList.add('hidden');
+        }
+
+        // Handle file selection
+        function handleFile(file) {
+            hideError();
+            if (!file) return;
+
+            if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+                showError('অনুগ্রহ করে শুধুমাত্র একটি PDF ফাইল নির্বাচন করুন।');
+                return;
+            }
+
+            if (file.size > 15 * 1024 * 1024) {
+                showError('ফাইলের আকার ১৫ এমবি-এর বেশি হতে পারবে না।');
+                return;
+            }
+
+            selectedFile = file;
+            fileNameEl.textContent = file.name;
+            fileSizeEl.textContent = formatBytes(file.size);
+            uploadPrompt.classList.add('hidden');
+            fileInfo.classList.remove('hidden');
+            fileInfo.classList.add('flex');
+            scanBtn.disabled = false;
+            resultCard.classList.add('hidden');
+        }
+
+        function resetAll() {
+            selectedFile = null;
+            pdfInput.value = '';
+            uploadPrompt.classList.remove('hidden');
+            fileInfo.classList.add('hidden');
+            fileInfo.classList.remove('flex');
+            scanBtn.disabled = true;
+            resultCard.classList.add('hidden');
+            loadingCard.classList.add('hidden');
+            hideError();
+            lastExtractedTextForCopy = '';
+        }
+
+        // Event Listeners for Drag & Drop and Click
+        dropZone.addEventListener('click', (e) => {
+            if (e.target.closest('#remove-file-btn')) return;
+            pdfInput.click();
+        });
+
+        pdfInput.addEventListener('change', (e) => {
+            if (e.target.files.length > 0) {
+                handleFile(e.target.files[0]);
+            }
+        });
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            dropZone.addEventListener(eventName, (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                dropZone.classList.add('border-indigo-500', 'bg-indigo-50/70');
+            });
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                dropZone.classList.remove('border-indigo-500', 'bg-indigo-50/70');
+            });
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            const dt = e.dataTransfer;
+            if (dt.files && dt.files.length > 0) {
+                handleFile(dt.files[0]);
+            }
+        });
+
+        removeFileBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            resetAll();
+        });
+
+        resetBtn.addEventListener('click', resetAll);
+
+        // Copy results using document.execCommand('copy') for iFrame compatibility
+        copyBtn.addEventListener('click', () => {
+            if (!lastExtractedTextForCopy) return;
+            const textarea = document.createElement('textarea');
+            textarea.value = lastExtractedTextForCopy;
+            textarea.style.position = 'fixed';
+            textarea.style.opacity = '0';
+            document.body.appendChild(textarea);
+            textarea.select();
+            try {
+                document.execCommand('copy');
+                showToast('সবগুলো উত্তর কপি করা হয়েছে!', 'success');
+            } catch (err) {
+                showToast('কপি করা সম্ভব হয়নি।', 'error');
+            }
+            document.body.removeChild(textarea);
+        });
+
+        // Extract plain text from PDF using PDF.js
+        async function extractTextFromPdf(file) {
+            if (!window.pdfjsLib) return '';
+            try {
+                const arrayBuffer = await file.arrayBuffer();
+                const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+                let fullText = '';
+                const maxPages = Math.min(pdf.numPages, 15);
+                for (let i = 1; i <= maxPages; i++) {
+                    const page = await pdf.getPage(i);
+                    const content = await page.getTextContent();
+                    const pageText = content.items.map(item => item.str).join(' ');
+                    fullText += pageText + '\n';
+                }
+                return fullText.trim();
+            } catch (err) {
+                console.warn('PDF.js text extraction failed:', err);
+                return '';
+            }
+        }
+
+        // Convert File to Base64
+        function fileToBase64(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => {
+                    const result = String(reader.result || '');
+                    const base64 = result.includes(',') ? result.split(',')[1] : result;
+                    resolve(base64);
+                };
+                reader.onerror = () => reject(new Error('PDF ফাইলটি পড়া যায়নি।'));
+                reader.readAsDataURL(file);
+            });
+        }
+
+        // Build system prompt for AI providers
+        function buildSystemPrompt() {
+            return `তুমি একজন দক্ষ বাংলা ও ইংরেজি জব সার্কুলার বিশ্লেষক। একটি চাকরির বিজ্ঞপ্তিতে ১টি বা তার বেশি (যেমন ২, ৫, ১০ বা ২০টি) আলাদা পদ বা ডিপার্টমেন্ট থাকতে পারে। তোমার কাজ হলো বিজ্ঞপ্তিতে উল্লেখিত **প্রতিটি পদ বা ডিপার্টমেন্ট** আলাদা আলাদা করে বের করা এবং প্রতিটির জন্য নিচের ৭টি তথ্য এক কথায় বা সংক্ষেপে দেওয়া। কোনো অতিরিক্ত কথা বা ব্যাখ্যা লিখবে না। কোনো তথ্য না পাওয়া গেলে "সার্কুলারে উল্লেখ নেই" লিখবে।
+উত্তর অবশ্যই শুধুমাত্র নিচের JSON ফরম্যাটে (একটি Array হিসেবে) দিতে হবে:
+{
+  "jobs": [
+    {
+      "designation": "পদের নাম বা ডিপার্টমেন্ট",
+      "office": "অফিস বা মন্ত্রণালয়ের নাম",
+      "startDate": "আবেদন শুরুর তারিখ",
+      "endDate": "আবেদনের শেষ তারিখ",
+      "applicationFee": "আবেদন ফি",
+      "education": "শিক্ষাগত যোগ্যতা",
+      "regionalRestriction": "আঞ্চলিক কোনো নির্ধারিত সীমাবদ্ধতা আছে নাকি (যেমন: না, সকল জেলা / অথবা জেলার নাম)"
+    }
+  ]
+}`;
+        }
+
+        // Fetch wrapper with simple retry on transient errors
+        async function fetchWithRetry(url, options, retries = 1) {
+            let lastErr;
+            for (let i = 0; i <= retries; i++) {
+                try {
+                    return await fetch(url, options);
+                } catch (err) {
+                    lastErr = err;
+                    if (i < retries) {
+                        await new Promise(r => setTimeout(r, 800));
+                    }
+                }
+            }
+            throw lastErr;
+        }
+
+        // Safely parse JSON returned by AI models
+        function parseModelJson(rawText) {
+            const fallback = 'সার্কুলারে উল্লেখ নেই';
+            const makeEmpty = () => ({
+                designation: fallback,
+                office: fallback,
+                startDate: fallback,
+                endDate: fallback,
+                applicationFee: fallback,
+                education: fallback,
+                regionalRestriction: fallback
+            });
+            const normalizeItem = (item) => ({
+                designation: item?.designation || fallback,
+                office: item?.office || fallback,
+                startDate: item?.startDate || fallback,
+                endDate: item?.endDate || fallback,
+                applicationFee: item?.applicationFee || fallback,
+                education: item?.education || fallback,
+                regionalRestriction: item?.regionalRestriction || fallback
+            });
+
+            if (!rawText) return [makeEmpty()];
+            let cleaned = rawText.trim();
+            const codeBlockMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
+            if (codeBlockMatch && codeBlockMatch[1]) {
+                cleaned = codeBlockMatch[1].trim();
+            }
+            const firstBrace = cleaned.indexOf('{');
+            const lastBrace = cleaned.lastIndexOf('}');
+            if (firstBrace !== -1 && lastBrace > firstBrace) {
+                cleaned = cleaned.slice(firstBrace, lastBrace + 1);
+            }
+            try {
+                const parsed = JSON.parse(cleaned);
+                if (Array.isArray(parsed)) {
+                    return parsed.length > 0 ? parsed.map(normalizeItem) : [makeEmpty()];
+                }
+                if (Array.isArray(parsed.jobs) && parsed.jobs.length > 0) {
+                    return parsed.jobs.map(normalizeItem);
+                }
+                return [normalizeItem(parsed)];
+            } catch (e) {
+                console.warn('JSON parse failed:', e, rawText);
+                return [makeEmpty()];
+            }
+        }
+
+        // Render multiple extracted jobs as interactive step-by-step tabs/accordion
+        function renderResults(jobsData) {
+            const jobsList = Array.isArray(jobsData) ? jobsData : [jobsData];
+            const totalCount = jobsList.length;
+
+            // Helper to render the 7 fields for a single job
+            const buildJobFieldsHtml = (data) => {
+                const items = [
+                    { num: '১', label: 'Designation বা পদের নাম', value: data.designation, icon: 'briefcase' },
+                    { num: '২', label: 'অফিস বা মন্ত্রণালয়ের নাম', value: data.office, icon: 'building-2' },
+                    { num: '৩', label: 'শুরুর তারিখ', value: data.startDate, icon: 'calendar-plus' },
+                    { num: '৪', label: 'শেষ তারিখ', value: data.endDate, icon: 'calendar-x' },
+                    { num: '৫', label: 'আবেদন ফি', value: data.applicationFee, icon: 'banknote' },
+                    { num: '৬', label: 'শিক্ষাগত যোগ্যতা', value: data.education, icon: 'graduation-cap' },
+                    { num: '৭', label: 'আঞ্চলিক কোনো নির্ধারিত সীমাবদ্ধতা', value: data.regionalRestriction, icon: 'map-pin' }
+                ];
+                return items.map(item => `
+                    <div class="flex items-start gap-3.5 p-3 sm:p-3.5 bg-slate-50/70 hover:bg-indigo-50/40 transition-colors rounded-xl border border-slate-100">
+                        <div class="w-8 h-8 rounded-lg bg-white text-indigo-600 shadow-xs border border-indigo-100 flex items-center justify-center shrink-0 mt-0.5">
+                            <i data-lucide="${item.icon}" class="w-4 h-4"></i>
+                        </div>
+                        <div class="min-w-0 flex-1">
+                            <p class="text-xs font-semibold text-slate-500">(${item.num}) ${item.label}</p>
+                            <p class="text-sm sm:text-base font-bold text-slate-800 mt-0.5 break-words">${String(item.value || 'সার্কুলারে উল্লেখ নেই').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>
+                        </div>
+                    </div>
+                `).join('');
+            };
+
+            // Header summary showing total departments/positions found
+            const summaryHtml = `
+                <div class="px-3 sm:px-4 pt-3 pb-2 flex items-center justify-between">
+                    <span class="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-3 py-1 rounded-full">
+                        <i data-lucide="layers" class="w-3.5 h-3.5"></i>
+                        মোট ${toBengaliNumber(totalCount)}টি পদ / ডিপার্টমেন্ট পাওয়া গেছে
+                    </span>
+                    <span class="text-xs text-slate-400">বিস্তারিত দেখতে যেকোনো পদে ক্লিক করুন</span>
+                </div>
+            `;
+
+            // Step-by-step accordion cards
+            const cardsHtml = jobsList.map((job, idx) => {
+                const isFirst = idx === 0;
+                const safeTitle = String(job.designation || `পদ #${toBengaliNumber(idx + 1)}`).replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                return `
+                    <div class="job-step-card border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-xs transition-all">
+                        <button type="button" class="job-step-toggle w-full flex items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-indigo-50/40 transition-colors" data-index="${idx}" aria-expanded="${isFirst}">
+                            <div class="flex items-center gap-3 min-w-0">
+                                <span class="w-7 h-7 rounded-lg bg-indigo-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                                    ${toBengaliNumber(idx + 1)}
+                                </span>
+                                <span class="text-sm sm:text-base font-bold text-slate-800 truncate">${safeTitle}</span>
+                            </div>
+                            <i data-lucide="chevron-down" class="job-chevron w-5 h-5 text-slate-400 shrink-0 transition-transform duration-200 ${isFirst ? 'rotate-180 text-indigo-600' : ''}"></i>
+                        </button>
+                        <div class="job-step-body ${isFirst ? '' : 'hidden'} px-3.5 sm:px-4 pb-4 pt-1 border-t border-slate-100 grid grid-cols-1 gap-2.5">
+                            ${buildJobFieldsHtml(job)}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            resultsContainer.innerHTML = summaryHtml + `<div class="space-y-3 p-2 sm:p-3">${cardsHtml}</div>`;
+
+            // Attach accordion toggle listeners
+            resultsContainer.querySelectorAll('.job-step-toggle').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const card = btn.closest('.job-step-card');
+                    const body = card.querySelector('.job-step-body');
+                    const chevron = card.querySelector('.job-chevron');
+                    const isHidden = body.classList.contains('hidden');
+
+                    body.classList.toggle('hidden', !isHidden);
+                    chevron.classList.toggle('rotate-180', isHidden);
+                    chevron.classList.toggle('text-indigo-600', isHidden);
+                    btn.setAttribute('aria-expanded', String(isHidden));
+                });
+            });
+
+            // Build copy text for all jobs
+            lastExtractedTextForCopy = jobsList.map((data, idx) => {
+                return `=== পদ #${toBengaliNumber(idx + 1)}: ${data.designation} ===\n` +
+                    `(১) পদের নাম: ${data.designation}\n` +
+                    `(২) অফিস বা মন্ত্রণালয়ের নাম: ${data.office}\n` +
+                    `(৩) শুরুর তারিখ: ${data.startDate}\n` +
+                    `(৪) শেষ তারিখ: ${data.endDate}\n` +
+                    `(৫) আবেদন ফি: ${data.applicationFee}\n` +
+                    `(৬) শিক্ষাগত যোগ্যতা: ${data.education}\n` +
+                    `(৭) আঞ্চলিক সীমাবদ্ধতা: ${data.regionalRestriction}`;
+            }).join('\n\n');
+
+            resultCard.classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        // Built-in Offline Local Scanner (No API Key required)
+        function extractLocallyFromText(rawText) {
+            const fallback = 'সার্কুলারে উল্লেখ নেই / স্পষ্ট নয়';
+            if (!rawText || rawText.trim().length < 20) {
+                return [{
+                    designation: fallback,
+                    office: fallback,
+                    startDate: fallback,
+                    endDate: fallback,
+                    applicationFee: fallback,
+                    education: fallback,
+                    regionalRestriction: fallback
+                }];
+            }
+
+            const text = rawText.replace(/\s+/g, ' ').trim();
+
+            const findFirst = (patterns) => {
+                for (const regex of patterns) {
+                    const m = text.match(regex);
+                    if (m && m[1]) {
+                        const cleaned = m[1].trim().replace(/^[:\-\s,।]+|[:\-\s,।]+$/g, '');
+                        if (cleaned.length >= 2) return cleaned.slice(0, 90);
+                    }
+                }
+                return fallback;
+            };
+
+            // Try to collect multiple designations if present
+            const designationMatches = new Set();
+            const multiRegex = /(সহকারী\s*(?:শিক্ষক|প্রকৌশলী|পরিচালক|হিসাবরক্ষক|প্রোগ্রামার|ব্যবস্থাপক)|অফিস\s*(?:সহায়ক|সহকারী\s*কাম-কম্পিউটার\s*মুদ্রাক্ষরিক|সহকারী)|কম্পিউটার\s*অপারেটর|সাঁট-মুদ্রাক্ষরিক|উচ্চমান\s*সহকারী|হিসাবরক্ষক|ড্রাইভার|গাড়িচালক|ডাটা\s*এন্ট্রি\s*অপারেটর|নিরাপত্তা\s*প্রহরী|মালি|পরিচ্ছন্নতাকর্মী)/gi;
+            let match;
+            while ((match = multiRegex.exec(text)) !== null) {
+                designationMatches.add(match[0].trim());
+            }
+
+            if (designationMatches.size === 0) {
+                const singleDes = findFirst([
+                    /(?:পদের\s*নাম|পদবী|Designation|Position|Post\s*Name)\s*[:\-–]\s*([^\n।;]{3,75})/i
+                ]);
+                designationMatches.add(singleDes);
+            }
+
+            const office = findFirst([
+                /([অ-হ\s]{3,55}(?:মন্ত্রণালয়|মন্ত্রণালয়|অধিদপ্তর|দপ্তর|কর্তৃপক্ষ|কমিশন|বোর্ড|কর্পোরেশন|বিশ্ববিদ্যালয়|বিশ্ববিদ্যালয়|ব্যাংক|কার্যালয়|কার্যালয়|ফাউন্ডেশন|ইনস্টিটিউট))/,
+                /(?:অফিস|প্রতিষ্ঠান|সংস্থা|মন্ত্রণালয়|Ministry|Organization|Department)\s*[:\-–]\s*([^\n।;]{3,75})/i
+            ]);
+
+            const startDate = findFirst([
+                /(?:আবেদন\s*শুরুর?\s*তারিখ|অনলাইনে\s*আবেদন\s*শুরু|শুরুর\s*তারিখ|Start\s*Date)\s*[:\-–]?\s*([০-৯0-9]{1,2}[\s\/\-.](?:[০-৯0-9]{1,2}|জানুয়ারি|ফেব্রুয়ারি|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|সেপ্টেম্বর|অক্টোবর|নভেম্বর|ডিসেম্বর|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s\/\-.][০-৯0-9]{2,4})/i
+            ]);
+
+            const endDate = findFirst([
+                /(?:আবেদনের?\s*শেষ\s*তারিখ|শেষ\s*তারিখ|জমার?\s*শেষ\s*তারিখ|End\s*Date|Deadline|Last\s*Date)\s*[:\-–]?\s*([০-৯0-9]{1,2}[\s\/\-.](?:[০-৯0-9]{1,2}|জানুয়ারি|ফেব্রুয়ারি|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|সেপ্টেম্বর|অক্টোবর|নভেম্বর|ডিসেম্বর|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s\/\-.][০-৯0-9]{2,4})/i
+            ]);
+
+            const applicationFeeRaw = findFirst([
+                /(?:আবেদন\s*ফি|পরীক্ষার\s*ফি|Application\s*Fee|Fee)[^\n।]{0,40}?([০-৯0-9]{2,4}\s*(?:\/=|\-|টাকা|Tk|BDT)?)/i,
+                /(?:টেলিটক|সার্ভিস\s*চার্জ)[^\n।]{0,40}?([০-৯0-9]{2,4}\s*(?:\/=|\-|টাকা|Tk|BDT)?)/i
+            ]);
+            const applicationFee = applicationFeeRaw !== fallback && !/(টাকা|Tk|BDT)/i.test(applicationFeeRaw)
+                ? `${applicationFeeRaw} টাকা`
+                : applicationFeeRaw;
+
+            const education = findFirst([
+                /(?:শিক্ষাগত\s*যোগ্যতা|যোগ্যতা|Education|Qualification)\s*[:\-–]?\s*([^\n।;]{4,85})/i,
+                /(পিএইচডি|স্নাতকোত্তর|মাস্টার্স|স্নাতক|সম্মান|বিএসসি|বিবিএ|এইচএসসি|এসএসসি|অষ্টম\s*শ্রেণি|ডিপ্লোমা|Masters|Bachelor|HSC|SSC|BSc|BBA)/i
+            ]);
+
+            let regionalRestriction = 'না, সকল জেলা';
+            if (/(?:সকল\s*জেলার?\s*প্রার্থী|সব\s*জেলা|বাংলাদেশের\s*সকল\s*জেলা|All\s*Districts?)/i.test(text)) {
+                regionalRestriction = 'না, সকল জেলা';
+            } else {
+                const distMatch = text.match(/(?:যে\s*সকল\s*জেলার?\s*প্রার্থী|শুধুমাত্র\s*[অ-হ,\s]{2,40}জেলা)/i);
+                if (distMatch) {
+                    regionalRestriction = `হ্যাঁ (${distMatch[0].trim().slice(0, 60)})`;
+                } else {
+                    regionalRestriction = fallback;
+                }
+            }
+
+            return Array.from(designationMatches).map(des => ({
+                designation: des,
+                office,
+                startDate,
+                endDate,
+                applicationFee,
+                education,
+                regionalRestriction
+            }));
+        }
+
+        // Scan PDF using Local Scanner or selected AI provider
+        scanBtn.addEventListener('click', async () => {
+            if (!selectedFile) {
+                showError('অনুগ্রহ করে প্রথমে একটি PDF ফাইল আপলোড করুন।');
+                return;
+            }
+
+            hideError();
+            resultCard.classList.add('hidden');
+            loadingCard.classList.remove('hidden');
+            scanBtn.disabled = true;
+
+            try {
+                const useLocal = aiConfig.provider === 'local' || !aiConfig.apiKey || aiConfig.apiKey.trim() === '';
+
+                loadingTitle.textContent = 'PDF পড়া হচ্ছে...';
+                loadingSubtitle.textContent = 'ব্রাউজার থেকে PDF-এর লেখা সংগ্রহ করা হচ্ছে।';
+                const extractedText = await extractTextFromPdf(selectedFile);
+
+                if (useLocal) {
+                    loadingTitle.textContent = 'লোকাল স্ক্যানারে বিশ্লেষণ চলছে...';
+                    loadingSubtitle.textContent = 'API ছাড়াই সরাসরি তথ্যগুলো খুঁজে বের করা হচ্ছে।';
+                    await new Promise(res => setTimeout(res, 400));
+                    const localData = extractLocallyFromText(extractedText);
+                    renderResults(localData);
+                    if (!extractedText || extractedText.length < 30) {
+                        showToast('স্ক্যান করা ছবির PDF হতে পারে; স্পষ্ট তথ্যের জন্য Gemini API যুক্ত করতে পারেন।', 'error');
+                    } else {
+                        showToast('লোকাল স্ক্যানার দিয়ে স্ক্যান সম্পন্ন হয়েছে!', 'success');
+                    }
+                    return;
+                }
+
+                const systemPrompt = buildSystemPrompt();
+                const provider = aiConfig.provider || 'gemini';
+                const model = aiConfig.model || PROVIDERS[provider].defaultModel;
+                const apiKey = aiConfig.apiKey.trim();
+
+                loadingTitle.textContent = `${PROVIDERS[provider].name} মডেলে পাঠানো হচ্ছে...`;
+                loadingSubtitle.textContent = `মডেল: ${model} — অনুগ্রহ করে অপেক্ষা করুন।`;
+
+                let rawJsonText = '';
+
+                if (provider === 'gemini') {
+                    const userParts = [
+                        { text: 'এই চাকরির সার্কুলার থেকে নির্ধারিত ৭টি তথ্য এক কথায় বা সংক্ষেপে বের করে JSON ফরম্যাটে দাও।' }
+                    ];
+
+                    if (extractedText && extractedText.length >= 120) {
+                        userParts.push({ text: `PDF টেক্সট:\n${extractedText.slice(0, 30000)}` });
+                    } else {
+                        const base64Data = await fileToBase64(selectedFile);
+                        userParts.push({
+                            inlineData: {
+                                mimeType: 'application/pdf',
+                                data: base64Data
+                            }
+                        });
+                    }
+
+                    const payload = {
+                        contents: [{ role: 'user', parts: userParts }],
+                        systemInstruction: { parts: [{ text: systemPrompt }] },
+                        generationConfig: {
+                            responseMimeType: 'application/json',
+                            responseSchema: {
+                                type: 'OBJECT',
+                                properties: {
+                                    jobs: {
+                                        type: 'ARRAY',
+                                        items: {
+                                            type: 'OBJECT',
+                                            properties: {
+                                                designation: { type: 'STRING' },
+                                                office: { type: 'STRING' },
+                                                startDate: { type: 'STRING' },
+                                                endDate: { type: 'STRING' },
+                                                applicationFee: { type: 'STRING' },
+                                                education: { type: 'STRING' },
+                                                regionalRestriction: { type: 'STRING' }
+                                            },
+                                            required: ['designation', 'office', 'startDate', 'endDate', 'applicationFee', 'education', 'regionalRestriction']
+                                        }
+                                    }
+                                },
+                                required: ['jobs']
+                            }
+                        }
+                    };
+
+                    const candidates = Array.from(new Set([
+                        model,
+                        'gemini-flash-latest',
+                        'gemini-3.5-flash',
+                        'gemini-2.5-pro'
+                    ]));
+
+                    let response = null;
+                    let usedModel = model;
+                    let lastErrBody = '';
+
+                    for (const candidateModel of candidates) {
+                        usedModel = candidateModel;
+                        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidateModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+                        response = await fetchWithRetry(apiUrl, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(payload)
+                        });
+                        if (response.ok) break;
+                        lastErrBody = await response.text().catch(() => '');
+                        if (response.status !== 404) break;
+                    }
+
+                    if (!response || !response.ok) {
+                        const status = response ? response.status : 'N/A';
+                        if (status === 404) {
+                            throw new Error(`নির্বাচিত Gemini মডেলটি পাওয়া যায়নি (404)। সেটিংস থেকে অন্য মডেল নির্বাচন করুন অথবা "লোকাল স্ক্যানার (API ছাড়া)" ব্যবহার করুন।`);
+                        }
+                        throw new Error(`Gemini API ত্রুটি (${status}): ${lastErrBody.slice(0, 140)}`);
+                    }
+
+                    if (usedModel !== model) {
+                        aiConfig.model = usedModel;
+                        saveConfigToStorage(aiConfig);
+                        updateActiveBadge();
+                    }
+
+                    const result = await response.json();
+                    rawJsonText = result?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+                } else {
+                    // OpenAI-compatible APIs (OpenRouter, DeepSeek, Groq, Custom)
+                    if (!extractedText || extractedText.length < 30) {
+                        throw new Error('এই PDF-এ কোনো পাঠযোগ্য টেক্সট পাওয়া যায়নি (সম্ভবত স্ক্যান করা ছবি)। ছবির PDF স্ক্যান করতে সেটিংস থেকে Google Gemini নির্বাচন করুন।');
+                    }
+
+                    const endpoint = provider === 'custom'
+                        ? aiConfig.customBaseUrl.trim()
+                        : PROVIDERS[provider].endpoint;
+
+                    const headers = {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${apiKey}`
+                    };
+
+                    if (provider === 'openrouter') {
+                        headers['HTTP-Referer'] = window.location.origin;
+                        headers['X-Title'] = 'Job Circular PDF Scanner';
+                    }
+
+                    const payload = {
+                        model: model,
+                        messages: [
+                            { role: 'system', content: systemPrompt },
+                            {
+                                role: 'user',
+                                content: `নিচের চাকরির সার্কুলার টেক্সট থেকে ৭টি তথ্য সংক্ষেপে শুধুমাত্র JSON আকারে বের করো:\n\n${extractedText.slice(0, 28000)}`
+                            }
+                        ],
+                        temperature: 0.1
+                    };
+
+                    const response = await fetchWithRetry(endpoint, {
+                        method: 'POST',
+                        headers,
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (!response.ok) {
+                        const errBody = await response.text().catch(() => '');
+                        throw new Error(`${PROVIDERS[provider].name} API ত্রুটি (${response.status}): ${errBody.slice(0, 140)}`);
+                    }
+
+                    const result = await response.json();
+                    rawJsonText = result?.choices?.[0]?.message?.content || '';
+                }
+
+                const parsedData = parseModelJson(rawJsonText);
+                renderResults(parsedData);
+
+            } catch (err) {
+                console.error(err);
+                showError(err.message || 'PDF স্ক্যান করতে সমস্যা হয়েছে। API Key, মডেল আইডি ও ইন্টারনেট সংযোগ যাচাই করে আবার চেষ্টা করুন।');
+            } finally {
+                loadingCard.classList.add('hidden');
+                scanBtn.disabled = false;
+            }
+        });
+    </script>
+</body>
+</html>
